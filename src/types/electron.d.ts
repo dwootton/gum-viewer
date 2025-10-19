@@ -6,6 +6,9 @@ export interface ElectronAPI {
   getCurrentDbPath: () => Promise<{ success: boolean; path?: string; error?: string }>;
   toggleChatWindow: () => Promise<{ success: boolean; open?: boolean; error?: string }>;
   closeChatWindow: () => Promise<{ success: boolean; error?: string }>;
+  onNewPropositions: (callback: (propositions: any[]) => void) => void;
+  removeNewPropositionsListener: () => void;
+  setChatIgnoreMouse: (ignore: boolean) => Promise<{ success: boolean; error?: string }>;
 }
 
 declare global {

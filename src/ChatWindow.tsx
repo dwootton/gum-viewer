@@ -86,35 +86,60 @@ const ChatWindow = () => {
 
   if (!isExpanded) {
     return (
-      <div 
-        className="w-6 h-6 bg-black border border-neutral-700 hover:border-white flex items-center justify-center cursor-move transition-colors"
-        style={{
-          position: 'absolute',
-          left: `${position.x}px`,
-          top: `${position.y}px`,
-        }}
-        onMouseDown={handleMouseDown}
-        onClick={(e) => {
-          if (!hasDragged) {
-            setIsExpanded(true);
-          }
-        }}
-      >
-        <MessageSquare className="text-white" size={12} strokeWidth={2.5} />
+      <div className="w-full h-full" style={{ pointerEvents: 'none' }}>
+        <div 
+          className="w-6 h-6 bg-black border border-neutral-700 hover:border-white flex items-center justify-center cursor-move transition-colors"
+          style={{
+            position: 'absolute',
+            left: `${position.x}px`,
+            top: `${position.y}px`,
+            pointerEvents: 'auto',
+          }}
+          onMouseEnter={() => {
+            if (window.electronAPI) {
+              window.electronAPI.setChatIgnoreMouse(false);
+            }
+          }}
+          onMouseLeave={() => {
+            if (window.electronAPI) {
+              window.electronAPI.setChatIgnoreMouse(true);
+            }
+          }}
+          onMouseDown={handleMouseDown}
+          onClick={(e) => {
+            if (!hasDragged) {
+              setIsExpanded(true);
+            }
+          }}
+        >
+          <MessageSquare className="text-white" size={12} strokeWidth={2.5} />
+        </div>
       </div>
     );
   }
 
   return (
-    <div 
-      className="w-60 flex flex-col font-mono shadow-2xl"
-      style={{
-        position: 'absolute',
-        right: `calc(100vw - ${position.x + 24}px)`,
-        top: `${position.y}px`,
-        maxHeight: '100vh',
-      }}
-    >
+    <div className="w-full h-full" style={{ pointerEvents: 'none' }}>
+      <div 
+        className="w-60 flex flex-col font-mono shadow-2xl"
+        style={{
+          position: 'absolute',
+          right: `calc(100vw - ${position.x + 24}px)`,
+          top: `${position.y}px`,
+          maxHeight: '100vh',
+          pointerEvents: 'auto',
+        }}
+        onMouseEnter={() => {
+          if (window.electronAPI) {
+            window.electronAPI.setChatIgnoreMouse(false);
+          }
+        }}
+        onMouseLeave={() => {
+          if (window.electronAPI) {
+            window.electronAPI.setChatIgnoreMouse(true);
+          }
+        }}
+      >
       <div 
         ref={dragRef}
         className="bg-black border border-neutral-700 p-2 flex items-center justify-between cursor-move select-none"
@@ -178,6 +203,7 @@ const ChatWindow = () => {
           </button>
         </div>
       </div>
+    </div>
     </div>
   );
 };

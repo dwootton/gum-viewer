@@ -21,4 +21,15 @@ contextBridge.exposeInMainWorld('electronAPI', {
   
   closeChatWindow: () => 
     ipcRenderer.invoke('close-chat-window'),
+  
+  onNewPropositions: (callback: (propositions: any[]) => void) => {
+    ipcRenderer.on('new-propositions', (_event: any, propositions: any) => callback(propositions));
+  },
+  
+  removeNewPropositionsListener: () => {
+    ipcRenderer.removeAllListeners('new-propositions');
+  },
+  
+  setChatIgnoreMouse: (ignore: boolean) => 
+    ipcRenderer.invoke('set-chat-ignore-mouse', ignore),
 });

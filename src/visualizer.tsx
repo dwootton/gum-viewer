@@ -1,6 +1,7 @@
 import React, { useState, useEffect, useRef } from 'react';
 import { AlertCircle, Loader2, Download, Upload, Database, MessageSquare } from 'lucide-react';
 import { pipeline } from '@xenova/transformers';
+import { UMAP } from 'umap-js';
 
 const PropositionEmbeddingViz = () => {
   const [propositions, setPropositions] = useState([]);
@@ -10,11 +11,24 @@ const PropositionEmbeddingViz = () => {
   const [coordinates, setCoordinates] = useState([]);
   const [selectedPoint, setSelectedPoint] = useState(null);
   const [hoveredPoint, setHoveredPoint] = useState(null);
+  const [newPropositionIds, setNewPropositionIds] = useState<Set<number>>(new Set());
   const canvasRef = useRef(null);
   const containerRef = useRef(null);
   const embeddingModelRef = useRef<any>(null);
 
-  // Simple PCA implementation for dimensionality reduction
+  const umap2D = (vectors: number[][]) => {
+    const umap = new UMAP({
+      nComponents: 2,
+      nNeighbors: Math.min(15, Math.max(2, Math.floor(vectors.length / 3))),
+      minDist: 0.1,
+      spread: 1.0,
+    });
+    
+    const embedding = umap.fit(vectors);
+    return embedding;
+  };
+
+  // Simple PCA implementation for dimensionality reduction (fallback)
   const pca2D = (vectors) => {
     const n = vectors.length;
     const d = vectors[0].length;
@@ -101,13 +115,43 @@ const PropositionEmbeddingViz = () => {
     if (!embeddingModelRef.current) {
       try {
         setStatus('loading-model');
-        embeddingModelRef.current = await pipeline('feature-extraction', 'Xenova/all-MiniLM-L6-v2');
+        embeddingModelRef.current = await pipeline(
+          'feature-extraction', 
+          'Xenova/all-MiniLM-L6-v2',
+          {
+            progress_callback: (progress: any) => {
+              if (progress.status === 'downloading') {
+                console.log(`Downloading model: ${progress.file} - ${Math.round(progress.progress)}%`);
+              }
+            }
+          }
+        );
         console.log('Embedding model loaded');
       } catch (error) {
         console.error('Failed to load embedding model:', error);
+        setStatus('error');
+        return null;
       }
     }
     return embeddingModelRef.current;
+  };
+
+  const computeSimpleEmbedding = (text: string) => {
+    const words = text.toLowerCase().match(/\b\w+\b/g) || [];
+    const embedding = new Array(128).fill(0);
+    
+    words.forEach((word, idx) => {
+      const hash = word.split('').reduce((acc, char) => {
+        return ((acc << 5) - acc) + char.charCodeAt(0);
+      }, 0);
+      
+      const pos = Math.abs(hash) % 64;
+      embedding[pos] += 1 / (idx + 1);
+      embedding[pos + 64] += Math.cos(idx * 0.1);
+    });
+    
+    const norm = Math.sqrt(embedding.reduce((sum, val) => sum + val * val, 0));
+    return embedding.map(val => val / (norm || 1));
   };
 
   const computeEmbeddings = async () => {
@@ -119,18 +163,26 @@ const PropositionEmbeddingViz = () => {
         return;
       }
       
+      let embeds = [];
       const model = await loadEmbeddingModel();
-      if (!model) {
-        console.error('Model not loaded');
-        setStatus('error');
-        return;
-      }
       
-      const embeds = [];
-      for (const prop of propositions) {
-        const fullText = `${prop.text} ${prop.reasoning}`;
-        const output = await model(fullText, { pooling: 'mean', normalize: true });
-        embeds.push(Array.from(output.data));
+      if (model) {
+        for (const prop of propositions) {
+          const fullText = `${prop.text} ${prop.reasoning}`;
+          try {
+            const output = await model(fullText, { pooling: 'mean', normalize: true });
+            embeds.push(Array.from(output.data));
+          } catch (error) {
+            console.error('Error generating embedding, using fallback:', error);
+            embeds.push(computeSimpleEmbedding(fullText));
+          }
+        }
+      } else {
+        console.log('Using simple embeddings (model not available)');
+        embeds = propositions.map(prop => {
+          const fullText = `${prop.text} ${prop.reasoning}`;
+          return computeSimpleEmbedding(fullText);
+        });
       }
       
       if (embeds.length === 0 || !embeds[0]) {
@@ -141,8 +193,14 @@ const PropositionEmbeddingViz = () => {
       
       setEmbeddings(embeds);
       
-      // Reduce to 2D
-      const coords2d = pca2D(embeds);
+      // Reduce to 2D using UMAP
+      let coords2d;
+      try {
+        coords2d = umap2D(embeds);
+      } catch (error) {
+        console.error('UMAP failed, falling back to PCA:', error);
+        coords2d = pca2D(embeds);
+      }
       
       // Normalize coordinates to [0, 1]
       const xs = coords2d.map(c => c[0]);
@@ -210,6 +268,27 @@ const PropositionEmbeddingViz = () => {
   useEffect(() => {
     loadPropositions();
     loadCurrentDbPath();
+    
+    if (window.electronAPI) {
+      window.electronAPI.onNewPropositions((newProps) => {
+        console.log('New propositions detected:', newProps);
+        
+        setPropositions(prev => [...newProps, ...prev]);
+        
+        const newIds = new Set(newProps.map(p => p.id));
+        setNewPropositionIds(newIds);
+        
+        setTimeout(() => {
+          setNewPropositionIds(new Set());
+        }, 3000);
+      });
+    }
+    
+    return () => {
+      if (window.electronAPI) {
+        window.electronAPI.removeNewPropositionsListener();
+      }
+    };
   }, []);
 
   useEffect(() => {
@@ -270,6 +349,7 @@ const PropositionEmbeddingViz = () => {
       const isSelected = selectedPoint === idx;
       const isHovered = hoveredPoint === idx;
       const prop = propositions[idx];
+      const isNew = newPropositionIds.has(prop.id);
       
       // Draw connection lines for similar propositions
       if (isSelected || isHovered) {
@@ -290,16 +370,28 @@ const PropositionEmbeddingViz = () => {
       // Draw point
       const size = isSelected ? 8 : isHovered ? 7 : 5;
       
-      // Outer glow for selected/hovered
-      if (isSelected || isHovered) {
+      // Outer glow for selected/hovered/new
+      if (isSelected || isHovered || isNew) {
         ctx.beginPath();
         ctx.arc(x, y, size + 4, 0, 2 * Math.PI);
-        ctx.fillStyle = 'rgba(255, 255, 255, 0.15)';
+        ctx.fillStyle = isNew ? 'rgba(34, 197, 94, 0.3)' : 'rgba(255, 255, 255, 0.15)';
         ctx.fill();
       }
       
+      // Pulsing ring for new items
+      if (isNew) {
+        const pulseSize = size + 8 + Math.sin(Date.now() / 200) * 3;
+        ctx.beginPath();
+        ctx.arc(x, y, pulseSize, 0, 2 * Math.PI);
+        ctx.strokeStyle = 'rgba(34, 197, 94, 0.6)';
+        ctx.lineWidth = 2;
+        ctx.stroke();
+      }
+      
       // Main point (square for geometric feel)
-      ctx.fillStyle = isSelected 
+      ctx.fillStyle = isNew
+        ? '#22c55e'
+        : isSelected 
         ? '#ffffff' 
         : isHovered 
         ? '#cccccc' 
@@ -307,8 +399,8 @@ const PropositionEmbeddingViz = () => {
       ctx.fillRect(x - size/2, y - size/2, size, size);
       
       // Border
-      ctx.strokeStyle = isSelected || isHovered ? '#ffffff' : '#404040';
-      ctx.lineWidth = 1;
+      ctx.strokeStyle = isNew ? '#22c55e' : isSelected || isHovered ? '#ffffff' : '#404040';
+      ctx.lineWidth = isNew ? 2 : 1;
       ctx.strokeRect(x - size/2, y - size/2, size, size);
       
       // Draw ID label
@@ -318,7 +410,24 @@ const PropositionEmbeddingViz = () => {
       ctx.fillText(prop.id.toString(), x, y - size - 6);
     });
 
-  }, [coordinates, selectedPoint, hoveredPoint, propositions]);
+  }, [coordinates, selectedPoint, hoveredPoint, propositions, newPropositionIds]);
+  
+  useEffect(() => {
+    if (newPropositionIds.size > 0) {
+      const interval = setInterval(() => {
+        if (canvasRef.current) {
+          const canvas = canvasRef.current;
+          const ctx = canvas.getContext('2d');
+          if (ctx) {
+            const event = new Event('resize');
+            window.dispatchEvent(event);
+          }
+        }
+      }, 50);
+      
+      return () => clearInterval(interval);
+    }
+  }, [newPropositionIds]);
 
   const handleCanvasClick = (e) => {
     const canvas = canvasRef.current;
@@ -503,16 +612,20 @@ const PropositionEmbeddingViz = () => {
             </div>
           ) : (
             <div className="space-y-3">
-              {propositions.map((prop, idx) => (
-                <div
-                  key={prop.id}
-                  onClick={() => setSelectedPoint(idx)}
-                  className={`p-4 border cursor-pointer transition-all ${
-                    hoveredPoint === idx 
-                      ? 'border-white bg-neutral-950' 
-                      : 'border-neutral-800 hover:border-neutral-700'
-                  }`}
-                >
+              {propositions.map((prop, idx) => {
+                const isNew = newPropositionIds.has(prop.id);
+                return (
+                  <div
+                    key={prop.id}
+                    onClick={() => setSelectedPoint(idx)}
+                    className={`p-4 border cursor-pointer transition-all ${
+                      isNew
+                        ? 'border-green-500 bg-green-950 animate-pulse'
+                        : hoveredPoint === idx 
+                        ? 'border-white bg-neutral-950' 
+                        : 'border-neutral-800 hover:border-neutral-700'
+                    }`}
+                  >
                   <div className="flex justify-between items-start mb-2">
                     <span className="text-xs text-neutral-500 font-mono">ID {prop.id}</span>
                     <div className="flex gap-3 text-xs text-neutral-600">
@@ -520,9 +633,10 @@ const PropositionEmbeddingViz = () => {
                       <span>D {prop.decay}</span>
                     </div>
                   </div>
-                  <p className="text-sm text-neutral-300 leading-relaxed line-clamp-2">{prop.text}</p>
-                </div>
-              ))}
+                    <p className="text-sm text-neutral-300 leading-relaxed line-clamp-2">{prop.text}</p>
+                  </div>
+                );
+              })}
             </div>
           )}
         </div>

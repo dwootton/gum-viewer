@@ -69,6 +69,10 @@ export function getCurrentDbPath(): string | null {
 }
 
 export function closeDatabase() {
+  if (dbWatcher) {
+    dbWatcher.close();
+    dbWatcher = null;
+  }
   if (db) {
     db.close();
     db = null;

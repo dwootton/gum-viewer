@@ -45,7 +45,7 @@ function createChatWindow() {
 
   chatWin.setVisibleOnAllWorkspaces(true, { visibleOnFullScreen: true });
 
-  chatWin.setIgnoreMouseEvents(false);
+  chatWin.setIgnoreMouseEvents(true, { forward: true });
 
   if (VITE_DEV_SERVER_URL) {
     chatWin.loadURL(`${VITE_DEV_SERVER_URL}#/chat`);
@@ -94,7 +94,11 @@ app.on('activate', () => {
 });
 
 app.whenReady().then(() => {
-  initDatabase();
+  initDatabase(undefined, (newProps: any) => {
+    if (win && !win.isDestroyed()) {
+      win.webContents.send('new-propositions', newProps);
+    }
+  });
   createWindow();
 });
 
@@ -153,7 +157,11 @@ ipcMain.handle('select-database-file', async () => {
 ipcMain.handle('load-database', async (_event: any, filePath: string) => {
   try {
     closeDatabase();
-    const success = initDatabase(filePath);
+    const success = initDatabase(filePath, (newProps: any) => {
+      if (win && !win.isDestroyed()) {
+        win.webContents.send('new-propositions', newProps);
+      }
+    });
     
     if (success) {
       return { success: true, path: filePath };
@@ -199,6 +207,18 @@ ipcMain.handle('close-chat-window', async () => {
     return { success: true };
   } catch (error: any) {
     console.error('Close chat window error:', error);
+    return { success: false, error: error.message };
+  }
+});
+
+ipcMain.handle('set-chat-ignore-mouse', async (_event: any, ignore: boolean) => {
+  try {
+    if (chatWin && !chatWin.isDestroyed()) {
+      chatWin.setIgnoreMouseEvents(ignore, { forward: true });
+    }
+    return { success: true };
+  } catch (error: any) {
+    console.error('Set ignore mouse error:', error);
     return { success: false, error: error.message };
   }
 });

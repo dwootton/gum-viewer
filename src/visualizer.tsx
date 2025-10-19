@@ -1,6 +1,7 @@
 import React, { useState, useEffect, useRef } from 'react';
 import { AlertCircle, Loader2, Download, Upload, Database, MessageSquare } from 'lucide-react';
-import { pipeline } from '@xenova/transformers';
+import * as use from '@tensorflow-models/universal-sentence-encoder';
+import '@tensorflow/tfjs';
 import { UMAP } from 'umap-js';
 
 const PropositionEmbeddingViz = () => {
@@ -11,6 +12,7 @@ const PropositionEmbeddingViz = () => {
   const [coordinates, setCoordinates] = useState([]);
   const [selectedPoint, setSelectedPoint] = useState(null);
   const [hoveredPoint, setHoveredPoint] = useState(null);
+  const [tooltipData, setTooltipData] = useState<{ x: number; y: number; text: string } | null>(null);
   const [newPropositionIds, setNewPropositionIds] = useState<Set<number>>(new Set());
   const canvasRef = useRef(null);
   const containerRef = useRef(null);
@@ -18,10 +20,10 @@ const PropositionEmbeddingViz = () => {
 
   const umap2D = (vectors: number[][]) => {
     const umap = new UMAP({
-      nComponents: 2,
+      nComponents: 4,
       nNeighbors: Math.min(15, Math.max(2, Math.floor(vectors.length / 3))),
-      minDist: 0.1,
-      spread: 1.0,
+      minDist: 2,
+      spread: 0.5,
     });
     
     const embedding = umap.fit(vectors);
@@ -115,18 +117,9 @@ const PropositionEmbeddingViz = () => {
     if (!embeddingModelRef.current) {
       try {
         setStatus('loading-model');
-        embeddingModelRef.current = await pipeline(
-          'feature-extraction', 
-          'Xenova/all-MiniLM-L6-v2',
-          {
-            progress_callback: (progress: any) => {
-              if (progress.status === 'downloading') {
-                console.log(`Downloading model: ${progress.file} - ${Math.round(progress.progress)}%`);
-              }
-            }
-          }
-        );
-        console.log('Embedding model loaded');
+        console.log('Loading Universal Sentence Encoder...');
+        embeddingModelRef.current = await use.load();
+        console.log('Embedding model loaded successfully');
       } catch (error) {
         console.error('Failed to load embedding model:', error);
         setStatus('error');
@@ -167,15 +160,18 @@ const PropositionEmbeddingViz = () => {
       const model = await loadEmbeddingModel();
       
       if (model) {
-        for (const prop of propositions) {
-          const fullText = `${prop.text} ${prop.reasoning}`;
-          try {
-            const output = await model(fullText, { pooling: 'mean', normalize: true });
-            embeds.push(Array.from(output.data));
-          } catch (error) {
-            console.error('Error generating embedding, using fallback:', error);
-            embeds.push(computeSimpleEmbedding(fullText));
-          }
+        const texts = propositions.map(prop => `${prop.text} ${prop.reasoning}`);
+        try {
+          const embeddings = await model.embed(texts);
+          const embeddingData = await embeddings.array();
+          embeds = embeddingData;
+          embeddings.dispose();
+        } catch (error) {
+          console.error('Error generating embeddings, using fallback:', error);
+          embeds = propositions.map(prop => {
+            const fullText = `${prop.text} ${prop.reasoning}`;
+            return computeSimpleEmbedding(fullText);
+          });
         }
       } else {
         console.log('Using simple embeddings (model not available)');
@@ -351,19 +347,28 @@ const PropositionEmbeddingViz = () => {
       const prop = propositions[idx];
       const isNew = newPropositionIds.has(prop.id);
       
-      // Draw connection lines for similar propositions
+      // Draw connection lines for 5 nearest neighbors
       if (isSelected || isHovered) {
-        ctx.strokeStyle = 'rgba(255, 255, 255, 0.1)';
-        ctx.lineWidth = 1;
-        coordinates.forEach((otherCoord, otherIdx) => {
-          if (otherIdx !== idx) {
-            const ox = padding + otherCoord.x * (width - 2 * padding);
-            const oy = padding + (1 - otherCoord.y) * (height - 2 * padding);
-            ctx.beginPath();
-            ctx.moveTo(x, y);
-            ctx.lineTo(ox, oy);
-            ctx.stroke();
-          }
+        const distances = coordinates.map((otherCoord, otherIdx) => {
+          if (otherIdx === idx) return { idx: otherIdx, dist: Infinity };
+          const dx = coord.x - otherCoord.x;
+          const dy = coord.y - otherCoord.y;
+          return { idx: otherIdx, dist: Math.sqrt(dx * dx + dy * dy) };
+        });
+        
+        distances.sort((a, b) => a.dist - b.dist);
+        const nearest5 = distances.slice(0, 5);
+        
+        ctx.strokeStyle = 'rgba(255, 255, 255, 0.3)';
+        ctx.lineWidth = 1.5;
+        nearest5.forEach(({ idx: otherIdx }) => {
+          const otherCoord = coordinates[otherIdx];
+          const ox = padding + otherCoord.x * (width - 2 * padding);
+          const oy = padding + (1 - otherCoord.y) * (height - 2 * padding);
+          ctx.beginPath();
+          ctx.moveTo(x, y);
+          ctx.lineTo(ox, oy);
+          ctx.stroke();
         });
       }
       
@@ -461,16 +466,24 @@ const PropositionEmbeddingViz = () => {
     const padding = 40;
 
     let hoveredIdx = null;
+    let tooltipInfo = null;
     coordinates.forEach((coord, idx) => {
       const px = padding + coord.x * (width - 2 * padding);
       const py = padding + (1 - coord.y) * (height - 2 * padding);
       const dist = Math.sqrt((x - px) ** 2 + (y - py) ** 2);
       if (dist < 15) {
         hoveredIdx = idx;
+        const prop = propositions[idx];
+        tooltipInfo = {
+          x: e.clientX,
+          y: e.clientY,
+          text: prop.text.slice(0, 100) + (prop.text.length > 100 ? '...' : '')
+        };
       }
     });
 
     setHoveredPoint(hoveredIdx);
+    setTooltipData(tooltipInfo);
   };
 
   const addProposition = () => {
@@ -566,9 +579,23 @@ const PropositionEmbeddingViz = () => {
               ref={canvasRef}
               onClick={handleCanvasClick}
               onMouseMove={handleCanvasMove}
-              onMouseLeave={() => setHoveredPoint(null)}
+              onMouseLeave={() => {
+                setHoveredPoint(null);
+                setTooltipData(null);
+              }}
               className="w-full h-full cursor-crosshair"
             />
+            {tooltipData && (
+              <div
+                className="fixed z-50 bg-black border border-neutral-700 px-3 py-2 text-xs text-white max-w-xs pointer-events-none"
+                style={{
+                  left: `${tooltipData.x + 10}px`,
+                  top: `${tooltipData.y + 10}px`,
+                }}
+              >
+                {tooltipData.text}
+              </div>
+            )}
           </div>
         </div>
 

@@ -1,7 +1,10 @@
 import React, { useState, useRef, useEffect } from 'react';
 import { X, Send, Maximize2, MessageSquare } from 'lucide-react';
+import OpenAI from 'openai';
 
 const ChatWindow = () => {
+  const [isLoading, setIsLoading] = useState(false);
+  const [apiBaseUrl, setApiBaseUrl] = useState('http://localhost:1234/v1');
   const [messages, setMessages] = useState<Array<{ role: 'user' | 'assistant'; content: string }>>([
     { role: 'assistant', content: 'Hello! How can I help you today?' }
   ]);
@@ -22,20 +25,44 @@ const ChatWindow = () => {
     scrollToBottom();
   }, [messages]);
 
-  const handleSend = () => {
-    if (!input.trim()) return;
+  const handleSend = async () => {
+    if (!input.trim() || isLoading) return;
 
     const userMessage = { role: 'user' as const, content: input };
     setMessages(prev => [...prev, userMessage]);
     setInput('');
+    setIsLoading(true);
 
-    setTimeout(() => {
-      const assistantMessage = { 
-        role: 'assistant' as const, 
-        content: 'This is a placeholder response. Connect to your LLM API to get real responses.' 
+    try {
+      const client = new OpenAI({
+        baseURL: apiBaseUrl,
+        apiKey: 'lm-studio',
+        dangerouslyAllowBrowser: true
+      });
+
+      const completion = await client.chat.completions.create({
+        model: 'local-model',
+        messages: [...messages, userMessage].map(msg => ({
+          role: msg.role,
+          content: msg.content
+        })),
+        temperature: 0.7,
+      });
+
+      const assistantMessage = {
+        role: 'assistant' as const,
+        content: completion.choices[0]?.message?.content || 'No response from model'
       };
       setMessages(prev => [...prev, assistantMessage]);
-    }, 500);
+    } catch (error) {
+      const errorMessage = {
+        role: 'assistant' as const,
+        content: `Error: ${error instanceof Error ? error.message : 'Failed to connect to LM Studio. Make sure it\'s running on ' + apiBaseUrl}`
+      };
+      setMessages(prev => [...prev, errorMessage]);
+    } finally {
+      setIsLoading(false);
+    }
   };
 
   const handleClose = async () => {
@@ -196,10 +223,10 @@ const ChatWindow = () => {
           />
           <button
             onClick={handleSend}
-            disabled={!input.trim()}
+            disabled={!input.trim() || isLoading}
             className="px-2 py-1 bg-white text-black hover:bg-neutral-200 disabled:bg-neutral-800 disabled:text-neutral-600 transition-colors"
           >
-            <Send size={12} />
+            {isLoading ? '...' : <Send size={12} />}
           </button>
         </div>
       </div>

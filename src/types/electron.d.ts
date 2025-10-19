@@ -1,0 +1,15 @@
+export interface ElectronAPI {
+  getPropositions: () => Promise<{ success: boolean; data?: any; error?: string }>;
+  getPropositionById: (id: number) => Promise<{ success: boolean; data?: any; error?: string }>;
+  selectDatabaseFile: () => Promise<{ success: boolean; filePath?: string; canceled?: boolean; error?: string }>;
+  loadDatabase: (filePath: string) => Promise<{ success: boolean; path?: string; error?: string }>;
+  getCurrentDbPath: () => Promise<{ success: boolean; path?: string; error?: string }>;
+  toggleChatWindow: () => Promise<{ success: boolean; open?: boolean; error?: string }>;
+  closeChatWindow: () => Promise<{ success: boolean; error?: string }>;
+}
+
+declare global {
+  interface Window {
+    electronAPI?: ElectronAPI;
+  }
+}

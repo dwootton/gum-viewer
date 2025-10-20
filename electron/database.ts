@@ -112,10 +112,27 @@ export function getPropositionById(id: number): Proposition | null {
   }
 }
 
+export function getRecentPropositions(limit: number = 5): Proposition[] {
+  if (!db) {
+    console.error('Database not initialized');
+    return [];
+  }
+
+  try {
+    const stmt = db.prepare('SELECT * FROM propositions ORDER BY created_at DESC LIMIT ?');
+    const rows = stmt.all(limit) as Proposition[];
+    return rows;
+  } catch (error) {
+    console.error('Error querying recent propositions:', error);
+    return [];
+  }
+}
+
 module.exports = {
   initDatabase,
   closeDatabase,
   getPropositions,
   getPropositionById,
+  getRecentPropositions,
   getCurrentDbPath
 };

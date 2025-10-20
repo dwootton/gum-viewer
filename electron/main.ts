@@ -1,6 +1,10 @@
+// Load environment variables from .env file
+require('dotenv').config({ path: require('path').join(__dirname, '..', '.env') });
+
 const { app, BrowserWindow, ipcMain, dialog } = require('electron');
 const path = require('path');
-const { initDatabase, closeDatabase, getPropositions, getPropositionById, getCurrentDbPath } = require('./database');
+const { initDatabase, closeDatabase, getPropositions, getPropositionById, getRecentPropositions, getCurrentDbPath } = require('./database');
+const GUMManager = require('../gum/electron/gumManager');
 
 process.env.APP_ROOT = path.join(__dirname, '..');
 
@@ -12,6 +16,28 @@ process.env.VITE_PUBLIC = VITE_DEV_SERVER_URL ? path.join(process.env.APP_ROOT, 
 
 let win: any = null;
 let chatWin: any = null;
+
+// Initialize GUM Manager
+const gumManager = new GUMManager({
+  provider: 'lmstudio',
+  userName: process.env.USER_NAME || 'User',
+  modelName: process.env.MODEL_NAME || 'llama-3.2-3b-instruct',
+  verbose: true,
+  inheritStdio: true
+});
+
+// Log GUM events
+gumManager.on('start', () => {
+  console.log('[GUM Manager] Observer started');
+});
+
+gumManager.on('error', (error: any) => {
+  console.error('[GUM Manager] Error:', error);
+});
+
+gumManager.on('exit', ({ code, signal }: any) => {
+  console.log(`[GUM Manager] Process exited: code=${code}, signal=${signal}`);
+});
 
 function createChatWindow() {
   if (chatWin && !chatWin.isDestroyed()) {
@@ -100,9 +126,15 @@ app.whenReady().then(() => {
     }
   });
   createWindow();
+  
+  // Start GUM observer
+  console.log('[Main] Starting GUM observer...');
+  gumManager.start();
 });
 
 app.on('before-quit', () => {
+  console.log('[Main] Stopping GUM observer...');
+  gumManager.stop();
   closeDatabase();
 });
 
@@ -219,6 +251,16 @@ ipcMain.handle('set-chat-ignore-mouse', async (_event: any, ignore: boolean) => 
     return { success: true };
   } catch (error: any) {
     console.error('Set ignore mouse error:', error);
+    return { success: false, error: error.message };
+  }
+});
+
+ipcMain.handle('get-recent-propositions', async (_event: any, limit: number) => {
+  try {
+    const propositions = getRecentPropositions(limit || 5);
+    return { success: true, data: propositions };
+  } catch (error: any) {
+    console.error('Get recent propositions error:', error);
     return { success: false, error: error.message };
   }
 });

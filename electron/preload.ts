@@ -32,4 +32,7 @@ contextBridge.exposeInMainWorld('electronAPI', {
   
   setChatIgnoreMouse: (ignore: boolean) => 
     ipcRenderer.invoke('set-chat-ignore-mouse', ignore),
+  
+  getRecentPropositions: (limit: number) => 
+    ipcRenderer.invoke('get-recent-propositions', limit),
 });

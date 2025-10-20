@@ -9,6 +9,7 @@ export interface ElectronAPI {
   onNewPropositions: (callback: (propositions: any[]) => void) => void;
   removeNewPropositionsListener: () => void;
   setChatIgnoreMouse: (ignore: boolean) => Promise<{ success: boolean; error?: string }>;
+  getRecentPropositions: (limit: number) => Promise<{ success: boolean; data?: any; error?: string }>;
 }
 
 declare global {

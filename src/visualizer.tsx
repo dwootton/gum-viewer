@@ -645,6 +645,8 @@ const PropositionEmbeddingViz = () => {
                   <div
                     key={prop.id}
                     onClick={() => setSelectedPoint(idx)}
+                    onMouseEnter={() => setHoveredPoint(idx)}
+                    onMouseLeave={() => setHoveredPoint(null)}
                     className={`p-4 border cursor-pointer transition-all ${
                       isNew
                         ? 'border-green-500 bg-green-950 animate-pulse'

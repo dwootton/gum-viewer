@@ -1,6 +1,20 @@
 import React, { useState, useRef, useEffect } from 'react';
 import { X, Send, Maximize2, MessageSquare } from 'lucide-react';
 import OpenAI from 'openai';
+import * as use from '@tensorflow-models/universal-sentence-encoder';
+import '@tensorflow/tfjs';
+
+interface Proposition {
+  id: number;
+  text: string;
+  reasoning: string;
+  confidence: number;
+  decay: number;
+  created_at: string;
+  updated_at: string;
+  revision_group: string;
+  version: number;
+}
 
 const ChatWindow = () => {
   const [isLoading, setIsLoading] = useState(false);
@@ -16,6 +30,7 @@ const ChatWindow = () => {
   const [dragStart, setDragStart] = useState({ x: 0, y: 0 });
   const messagesEndRef = useRef<HTMLDivElement>(null);
   const dragRef = useRef<HTMLDivElement>(null);
+  const embeddingModelRef = useRef<any>(null);
 
   const scrollToBottom = () => {
     messagesEndRef.current?.scrollIntoView({ behavior: 'smooth' });
@@ -25,27 +40,114 @@ const ChatWindow = () => {
     scrollToBottom();
   }, [messages]);
 
+  const loadEmbeddingModel = async () => {
+    if (!embeddingModelRef.current) {
+      try {
+        embeddingModelRef.current = await use.load();
+      } catch (error) {
+        console.error('Failed to load embedding model:', error);
+        return null;
+      }
+    }
+    return embeddingModelRef.current;
+  };
+
+  const cosineSimilarity = (a: number[], b: number[]) => {
+    const dotProduct = a.reduce((sum, val, i) => sum + val * b[i], 0);
+    const magnitudeA = Math.sqrt(a.reduce((sum, val) => sum + val * val, 0));
+    const magnitudeB = Math.sqrt(b.reduce((sum, val) => sum + val * val, 0));
+    return dotProduct / (magnitudeA * magnitudeB);
+  };
+
+  const getPropositionContext = async (userInput: string): Promise<string> => {
+    if (!window.electronAPI) return '';
+
+    try {
+      const recentResult = await window.electronAPI.getRecentPropositions(5);
+      const allResult = await window.electronAPI.getPropositions();
+      
+      if (!recentResult.success || !allResult.success) return '';
+      
+      const recentProps: Proposition[] = recentResult.data || [];
+      const allProps: Proposition[] = allResult.data || [];
+      
+      if (allProps.length === 0) return '';
+
+      const model = await loadEmbeddingModel();
+      if (!model) return formatPropositionTable(recentProps);
+
+      const userEmbedding = await model.embed([userInput]);
+      const userEmbeddingArray = await userEmbedding.array();
+      const userVector = userEmbeddingArray[0];
+      userEmbedding.dispose();
+
+      const propsTexts = allProps.map(p => `${p.text} ${p.reasoning}`);
+      const propsEmbeddings = await model.embed(propsTexts);
+      const propsEmbeddingArray = await propsEmbeddings.array();
+      propsEmbeddings.dispose();
+
+      const similarities = allProps.map((prop, idx) => ({
+        prop,
+        similarity: cosineSimilarity(userVector, propsEmbeddingArray[idx])
+      }));
+
+      similarities.sort((a, b) => b.similarity - a.similarity);
+      const closestProps = similarities.slice(0, 5).map(s => s.prop);
+
+      const uniqueProps = new Map<number, Proposition>();
+      [...recentProps, ...closestProps].forEach(p => uniqueProps.set(p.id, p));
+      const combinedProps = Array.from(uniqueProps.values()).slice(0, 10);
+
+      return formatPropositionTable(combinedProps);
+    } catch (error) {
+      console.error('Error getting proposition context:', error);
+      return '';
+    }
+  };
+
+  const formatPropositionTable = (props: Proposition[]): string => {
+    if (props.length === 0) return '';
+    
+    let table = 'Here are some propositions about the user:\n\n';
+    table += 'ID\tProposition\tEvidence / Description\n';
+    table += props.map(p => 
+      `${p.id}\t${p.text}\t${p.reasoning}`
+    ).join('\n');
+    return table;
+  };
+
   const handleSend = async () => {
     if (!input.trim() || isLoading) return;
 
     const userMessage = { role: 'user' as const, content: input };
     setMessages(prev => [...prev, userMessage]);
+    const userInput = input;
     setInput('');
     setIsLoading(true);
 
     try {
+      const contextInfo = await getPropositionContext(userInput);
+      
+      const systemPrompt = contextInfo 
+        ? `${contextInfo}\n\nThe user asked:\n${userInput}\n\nKeep your response short and succinct but covering the full message.`
+        : userInput;
+
       const client = new OpenAI({
         baseURL: apiBaseUrl,
         apiKey: 'lm-studio',
         dangerouslyAllowBrowser: true
       });
 
+      const messagesToSend = contextInfo 
+        ? [{ role: 'user' as const, content: systemPrompt }]
+        : [...messages, userMessage].map(msg => ({
+            role: msg.role,
+            content: msg.content
+          }));
+
       const completion = await client.chat.completions.create({
         model: 'local-model',
-        messages: [...messages, userMessage].map(msg => ({
-          role: msg.role,
-          content: msg.content
-        })),
+        messages: messagesToSend,
         temperature: 0.7,
       });
 

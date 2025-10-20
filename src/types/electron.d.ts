@@ -10,6 +10,8 @@ export interface ElectronAPI {
   removeNewPropositionsListener: () => void;
   setChatIgnoreMouse: (ignore: boolean) => Promise<{ success: boolean; error?: string }>;
   getRecentPropositions: (limit: number) => Promise<{ success: boolean; data?: any; error?: string }>;
+  captureScreenshot: () => Promise<{ success: boolean; screenshot?: string; error?: string }>;
+  chatCompletion: (params: { apiBaseUrl: string; messages: any[]; temperature?: number }) => Promise<{ success: boolean; data?: any; error?: string }>;
 }
 
 declare global {

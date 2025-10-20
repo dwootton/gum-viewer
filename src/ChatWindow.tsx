@@ -125,43 +125,64 @@ const ChatWindow = () => {
     setInput('');
     setIsLoading(true);
 
+    const thinkingMessage = { role: 'assistant' as const, content: '...' };
+    setMessages(prev => [...prev, thinkingMessage]);
+
     try {
+      // Capture screenshot
+      let screenshotData = '';
+      if (window.electronAPI) {
+        const screenshotResult = await window.electronAPI.captureScreenshot();
+        if (screenshotResult.success && screenshotResult.screenshot) {
+          screenshotData = screenshotResult.screenshot;
+        }
+      }
+
       const contextInfo = await getPropositionContext(userInput);
+      
+      let userContent: any = userInput;
+      
+      // If screenshot is available, send as vision message
+      if (screenshotData) {
+        userContent = [
+          { type: 'text', text: userInput },
+          { type: 'image_url', image_url: { url: screenshotData } }
+        ];
+      }
       
       const systemPrompt = contextInfo 
         ? `${contextInfo}\n\nThe user asked:\n${userInput}\n\nKeep your response short and succinct but covering the full message.`
-        : userInput;
-
-      const client = new OpenAI({
-        baseURL: apiBaseUrl,
-        apiKey: 'lm-studio',
-        dangerouslyAllowBrowser: true
-      });
+        : null;
 
       const messagesToSend = contextInfo 
-        ? [{ role: 'user' as const, content: systemPrompt }]
-        : [...messages, userMessage].map(msg => ({
-            role: msg.role,
-            content: msg.content
-          }));
+        ? [{ role: 'system', content: systemPrompt }, { role: 'user', content: userContent }]
+        : [{ role: 'user', content: userInput }];
 
-      const completion = await client.chat.completions.create({
-        model: 'local-model',
+      if (!window.electronAPI) {
+        throw new Error('Electron API not available');
+      }
+
+      const result = await window.electronAPI.chatCompletion({
+        apiBaseUrl,
         messages: messagesToSend,
         temperature: 0.7,
       });
 
+      if (!result.success) {
+        throw new Error(result.error || 'Unknown error');
+      }
+
       const assistantMessage = {
         role: 'assistant' as const,
-        content: completion.choices[0]?.message?.content || 'No response from model'
+        content: result.data.choices[0]?.message?.content || 'No response from model'
       };
-      setMessages(prev => [...prev, assistantMessage]);
+      setMessages(prev => [...prev.slice(0, -1), assistantMessage]);
     } catch (error) {
       const errorMessage = {
         role: 'assistant' as const,
         content: `Error: ${error instanceof Error ? error.message : 'Failed to connect to LM Studio. Make sure it\'s running on ' + apiBaseUrl}`
       };
-      setMessages(prev => [...prev, errorMessage]);
+      setMessages(prev => [...prev.slice(0, -1), errorMessage]);
     } finally {
       setIsLoading(false);
     }

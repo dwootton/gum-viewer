@@ -35,4 +35,10 @@ contextBridge.exposeInMainWorld('electronAPI', {
   
   getRecentPropositions: (limit: number) => 
     ipcRenderer.invoke('get-recent-propositions', limit),
+  
+  captureScreenshot: () =>
+    ipcRenderer.invoke('capture-screenshot'),
+  
+  chatCompletion: (params: { apiBaseUrl: string; messages: any[]; temperature?: number }) =>
+    ipcRenderer.invoke('chat-completion', params),
 });

@@ -17,27 +17,38 @@ process.env.VITE_PUBLIC = VITE_DEV_SERVER_URL ? path.join(process.env.APP_ROOT, 
 let win: any = null;
 let chatWin: any = null;
 
-// Initialize GUM Manager
-const gumManager = new GUMManager({
-  provider: 'lmstudio',
-  userName: process.env.USER_NAME || 'User',
-  modelName: process.env.MODEL_NAME || 'llama-3.2-3b-instruct',
-  verbose: true,
-  inheritStdio: true
-});
+// Check if --gum flag is provided
+const enableGUM = process.argv.includes('--gum');
 
-// Log GUM events
-gumManager.on('start', () => {
-  console.log('[GUM Manager] Observer started');
-});
+// Only initialize GUM Manager if --gum flag is provided
+let gumManager: any = null;
 
-gumManager.on('error', (error: any) => {
-  console.error('[GUM Manager] Error:', error);
-});
+if (enableGUM) {
+  console.log('[Main] GUM mode enabled');
+  
+  gumManager = new GUMManager({
+    provider: process.env.GUM_PROVIDER || 'lmstudio',
+    userName: process.env.USER_NAME || 'User',
+    modelName: process.env.MODEL_NAME || 'llama-3.2-3b-instruct',
+    verbose: true,
+    inheritStdio: true
+  });
 
-gumManager.on('exit', ({ code, signal }: any) => {
-  console.log(`[GUM Manager] Process exited: code=${code}, signal=${signal}`);
-});
+  // Log GUM events
+  gumManager.on('start', () => {
+    console.log('[GUM Manager] Observer started');
+  });
+
+  gumManager.on('error', (error: any) => {
+    console.error('[GUM Manager] Error:', error);
+  });
+
+  gumManager.on('exit', ({ code, signal }: any) => {
+    console.log(`[GUM Manager] Process exited: code=${code}, signal=${signal}`);
+  });
+} else {
+  console.log('[Main] GUM mode disabled (use --gum flag to enable)');
+}
 
 function createChatWindow() {
   if (chatWin && !chatWin.isDestroyed()) {
@@ -127,14 +138,18 @@ app.whenReady().then(() => {
   });
   createWindow();
   
-  // Start GUM observer
-  console.log('[Main] Starting GUM observer...');
-  gumManager.start();
+  // Start GUM observer if enabled
+  if (enableGUM && gumManager) {
+    console.log('[Main] Starting GUM observer...');
+    gumManager.start();
+  }
 });
 
 app.on('before-quit', () => {
-  console.log('[Main] Stopping GUM observer...');
-  gumManager.stop();
+  if (enableGUM && gumManager) {
+    console.log('[Main] Stopping GUM observer...');
+    gumManager.stop();
+  }
   closeDatabase();
 });
 
@@ -261,6 +276,53 @@ ipcMain.handle('get-recent-propositions', async (_event: any, limit: number) => 
     return { success: true, data: propositions };
   } catch (error: any) {
     console.error('Get recent propositions error:', error);
+    return { success: false, error: error.message };
+  }
+});
+
+ipcMain.handle('capture-screenshot', async () => {
+  try {
+    const { screen } = require('electron');
+    const sources = await require('electron').desktopCapturer.getSources({
+      types: ['screen'],
+      thumbnailSize: { width: 1920, height: 1080 }
+    });
+
+    if (sources.length === 0) {
+      throw new Error('No screen sources available');
+    }
+
+    const screenshot = sources[0].thumbnail.toDataURL();
+    return { success: true, screenshot };
+  } catch (error: any) {
+    console.error('Screenshot capture error:', error);
+    return { success: false, error: error.message };
+  }
+});
+
+ipcMain.handle('chat-completion', async (_event: any, { apiBaseUrl, messages, temperature }: any) => {
+  try {
+    const fetch = require('node-fetch');
+    const response = await fetch(`${apiBaseUrl}/chat/completions`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify({
+        model: 'local-model',
+        messages,
+        temperature: temperature || 0.7,
+      }),
+    });
+
+    if (!response.ok) {
+      throw new Error(`HTTP ${response.status}: ${response.statusText}`);
+    }
+
+    const data = await response.json();
+    return { success: true, data };
+  } catch (error: any) {
+    console.error('Chat completion error:', error);
     return { success: false, error: error.message };
   }
 });

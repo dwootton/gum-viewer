@@ -63,9 +63,10 @@ This starts everything above PLUS:
 
 1. **Download and install** [LM Studio](https://lmstudio.ai)
 2. **Load a model** - Recommended: `qwen3-vl-8b` or similar
-3. **Start the local server**:
-   - Click the "Local Server" tab (↔️ icon)
-   - Click "Start Server"
+3. **Go to Developer**:
+   - Click the "Local Server" tab (command line icon on the left)
+   - Click "Select a Model to Load", select your model
+   - Ensure that Server Status is toggled to "Running"
    - Verify it's running on `http://localhost:1234`
 4. **Keep LM Studio running** while using the app
 
@@ -78,7 +79,7 @@ Create a `.env` file in the project root:
 USER_NAME="Your Name"
 
 # LM Studio settings
-MODEL_NAME="llama-3.2-3b-instruct"
+MODEL_NAME="qwen3-vl-8b"
 LMSTUDIO_API_BASE="http://localhost:1234/v1"
 
 # GUM provider (lmstudio or openai)

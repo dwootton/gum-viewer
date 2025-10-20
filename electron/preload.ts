@@ -41,4 +41,7 @@ contextBridge.exposeInMainWorld('electronAPI', {
   
   chatCompletion: (params: { apiBaseUrl: string; messages: any[]; temperature?: number }) =>
     ipcRenderer.invoke('chat-completion', params),
+  
+  gumCompletion: (params: any) =>
+    ipcRenderer.invoke('gum-completion', params),
 });

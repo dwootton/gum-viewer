@@ -17,6 +17,18 @@ process.env.VITE_PUBLIC = VITE_DEV_SERVER_URL ? path.join(process.env.APP_ROOT, 
 let win: any = null;
 let chatWin: any = null;
 
+interface TrackedRequest {
+  id: string;
+  type: 'chat' | 'gum';
+  controller: AbortController;
+  timestamp: number;
+  retryData?: any;
+}
+
+const activeRequests = new Map<string, TrackedRequest>();
+let requestIdCounter = 0;
+const cancelledGUMRequests: any[] = [];
+
 // Check if --gum flag is provided
 const enableGUM = process.argv.includes('--gum');
 
@@ -300,7 +312,101 @@ ipcMain.handle('capture-screenshot', async () => {
   }
 });
 
+async function cancelAllGUMRequests() {
+  const gumRequests = Array.from(activeRequests.entries())
+    .filter(([_, req]) => req.type === 'gum');
+  
+  if (gumRequests.length > 0) {
+    console.log(`[Main] Cancelling ${gumRequests.length} GUM requests for priority chat`);
+    
+    for (const [id, req] of gumRequests) {
+      if (req.retryData) {
+        cancelledGUMRequests.push(req.retryData);
+      }
+      req.controller.abort();
+      activeRequests.delete(id);
+    }
+    
+    await new Promise(resolve => setTimeout(resolve, 100));
+  }
+}
+
+async function retryGUMRequests() {
+  if (cancelledGUMRequests.length === 0) return;
+  
+  console.log(`[Main] Retrying ${cancelledGUMRequests.length} cancelled GUM observations`);
+  
+  const toRetry = [...cancelledGUMRequests];
+  cancelledGUMRequests.length = 0;
+  
+  for (const retryData of toRetry) {
+    try {
+      await new Promise(resolve => setTimeout(resolve, 500));
+      await submitGUMRequest(retryData);
+    } catch (error) {
+      console.error('[Main] Failed to retry GUM request:', error);
+    }
+  }
+}
+
+async function submitGUMRequest(payload: any) {
+  const requestId = `gum-${++requestIdCounter}`;
+  const controller = new AbortController();
+  
+  activeRequests.set(requestId, {
+    id: requestId,
+    type: 'gum',
+    controller,
+    timestamp: Date.now(),
+    retryData: payload
+  });
+  
+  try {
+    const fetch = require('node-fetch');
+    const response = await fetch(`${payload.apiBaseUrl}/chat/completions`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify({
+        model: payload.model || 'local-model',
+        messages: payload.messages,
+        temperature: payload.temperature || 0.7,
+      }),
+      signal: controller.signal,
+    });
+
+    if (!response.ok) {
+      throw new Error(`HTTP ${response.status}: ${response.statusText}`);
+    }
+
+    const data = await response.json();
+    activeRequests.delete(requestId);
+    return { success: true, data };
+  } catch (error: any) {
+    activeRequests.delete(requestId);
+    if (error.name === 'AbortError') {
+      console.log(`[Main] GUM request ${requestId} was cancelled`);
+      return { success: false, cancelled: true };
+    }
+    console.error('[Main] GUM request error:', error);
+    return { success: false, error: error.message };
+  }
+}
+
 ipcMain.handle('chat-completion', async (_event: any, { apiBaseUrl, messages, temperature }: any) => {
+  await cancelAllGUMRequests();
+  
+  const requestId = `chat-${++requestIdCounter}`;
+  const controller = new AbortController();
+  
+  activeRequests.set(requestId, {
+    id: requestId,
+    type: 'chat',
+    controller,
+    timestamp: Date.now()
+  });
+  
   try {
     const fetch = require('node-fetch');
     const response = await fetch(`${apiBaseUrl}/chat/completions`, {
@@ -313,6 +419,7 @@ ipcMain.handle('chat-completion', async (_event: any, { apiBaseUrl, messages, te
         messages,
         temperature: temperature || 0.7,
       }),
+      signal: controller.signal,
     });
 
     if (!response.ok) {
@@ -320,9 +427,20 @@ ipcMain.handle('chat-completion', async (_event: any, { apiBaseUrl, messages, te
     }
 
     const data = await response.json();
+    activeRequests.delete(requestId);
+    
+    retryGUMRequests().catch(err => {
+      console.error('[Main] Error retrying GUM requests:', err);
+    });
+    
     return { success: true, data };
   } catch (error: any) {
+    activeRequests.delete(requestId);
     console.error('Chat completion error:', error);
     return { success: false, error: error.message };
   }
+});
+
+ipcMain.handle('gum-completion', async (_event: any, payload: any) => {
+  return await submitGUMRequest(payload);
 });
